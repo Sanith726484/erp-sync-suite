@@ -1,4 +1,4 @@
-import { Customer, Product, Order, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults } from '../types';
+import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult } from '../types';
 export interface ErpAdapter {
     testConnection(): Promise<boolean>;
     login(username: string, password?: string): Promise<{
@@ -9,8 +9,15 @@ export interface ErpAdapter {
     getUserProfile(username: string): Promise<UserProfile>;
     getCustomers(): Promise<Customer[]>;
     getProducts(): Promise<Product[]>;
+    getNearbyDealers?(lat: number, lng: number, radiusKm?: number): Promise<NearbyDealersResult>;
     getOrders(user?: string): Promise<Order[]>;
     createOrder(order: Order): Promise<Order>;
+    updateOrder?(id: string, order: Order): Promise<Order>;
+    submitOrder?(id: string): Promise<Order>;
+    getCustomerCreditStatus?(customer: string, orderAmount: number, company?: string): Promise<CustomerCreditStatus | null>;
+    searchLink?(doctype: string, txt: string, filters?: Record<string, unknown>): Promise<LinkOption[]>;
+    getSalesOrderDefaults?(customer: string, transactionDate: string): Promise<SalesOrderDefaults>;
+    getSalesOrderItemDetails?(query: SalesOrderItemQuery): Promise<SalesOrderItemDetails>;
     saveGpsLocation(lat: number, lng: number, user: string): Promise<{
         status: string;
         reason?: string;
@@ -28,6 +35,15 @@ export interface ErpAdapter {
     getExpenseClaimDefaults(user: string, postingDate: string): Promise<ExpenseClaimDefaults>;
     createExpenseClaim(claim: Omit<ExpenseClaim, 'id' | 'approvalStatus' | 'totalClaimedAmount'>, user: string): Promise<ExpenseClaim>;
     getEmployeeAdvances(user: string): Promise<EmployeeAdvance[]>;
+    getLeaveBalances(user: string): Promise<LeaveBalance[]>;
+    getLeaveApplications(user: string): Promise<LeaveApplication[]>;
+    getHolidays(user: string): Promise<Holiday[]>;
+    getLeaveApplicationDefaults(user: string, date: string): Promise<LeaveApplicationDefaults>;
+    getLeaveDays(user: string, query: LeaveDaysQuery): Promise<{
+        totalLeaveDays: number;
+        leaveBalance: number;
+    }>;
+    createLeaveApplication(application: Omit<LeaveApplication, 'id' | 'status'>, user: string): Promise<LeaveApplication>;
     getBranches?(): Promise<string[]>;
     getStates?(): Promise<string[]>;
     getCompanyBranding(companyName?: string): Promise<CompanyBranding>;

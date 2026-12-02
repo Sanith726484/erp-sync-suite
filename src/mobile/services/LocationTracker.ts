@@ -65,6 +65,40 @@ export class LocationTracker {
     }
   }
 
+  /**
+   * Live position updates while the caller is interested (e.g. the Map tab is open).
+   * Foreground permission only. Returns an unsubscribe function that is safe to call
+   * before the watch has actually started.
+   */
+  public static watchPosition(
+    onPosition: (pos: { latitude: number; longitude: number }) => void,
+    distanceIntervalMeters: number = 25
+  ): () => void {
+    let subscription: Location.LocationSubscription | null = null;
+    let stopped = false;
+
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted' || stopped) return;
+        const sub = await Location.watchPositionAsync(
+          { accuracy: Location.Accuracy.Balanced, distanceInterval: distanceIntervalMeters, timeInterval: 10000 },
+          loc => onPosition({ latitude: loc.coords.latitude, longitude: loc.coords.longitude })
+        );
+        if (stopped) sub.remove();
+        else subscription = sub;
+      } catch (err) {
+        console.error('[LocationTracker] watchPosition failed:', err);
+      }
+    })();
+
+    return () => {
+      stopped = true;
+      subscription?.remove();
+      subscription = null;
+    };
+  }
+
   public static async trackNow(): Promise<{ latitude: number; longitude: number } | null> {
     if (!this.currentUser) return null;
     const pos = await this.getCurrentPosition();

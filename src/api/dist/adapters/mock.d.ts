@@ -1,5 +1,5 @@
 import { ErpAdapter } from './base';
-import { Customer, Product, Order, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults } from '../types';
+import { Customer, Product, Order, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult } from '../types';
 export declare class MockAdapter implements ErpAdapter {
     private getStorageItem;
     private setStorageItem;
@@ -13,9 +13,15 @@ export declare class MockAdapter implements ErpAdapter {
     getLoggedUser(): Promise<string>;
     getUserProfile(username: string): Promise<UserProfile>;
     getCustomers(): Promise<Customer[]>;
+    getNearbyDealers(lat: number, lng: number, radiusKm?: number): Promise<NearbyDealersResult>;
     getProducts(): Promise<Product[]>;
+    searchLink(doctype: string, txt: string): Promise<LinkOption[]>;
+    getSalesOrderDefaults(customer: string): Promise<SalesOrderDefaults>;
+    getSalesOrderItemDetails(query: SalesOrderItemQuery): Promise<SalesOrderItemDetails>;
     getOrders(user?: string): Promise<Order[]>;
     createOrder(order: Order): Promise<Order>;
+    updateOrder(id: string, order: Order): Promise<Order>;
+    submitOrder(id: string): Promise<Order>;
     saveGpsLocation(lat: number, lng: number, user: string): Promise<{
         status: string;
         reason?: string;
@@ -29,6 +35,15 @@ export declare class MockAdapter implements ErpAdapter {
     checkOutAttendance(lat: number, lng: number, user: string): Promise<AttendanceLog>;
     getTodayAttendanceStatus(user: string): Promise<AttendanceLog | null>;
     getExpenseClaimTypes(): Promise<string[]>;
+    getLeaveBalances(_user: string): Promise<LeaveBalance[]>;
+    getLeaveApplications(user: string): Promise<LeaveApplication[]>;
+    getHolidays(_user: string): Promise<Holiday[]>;
+    getLeaveApplicationDefaults(user: string, _date: string): Promise<LeaveApplicationDefaults>;
+    getLeaveDays(_user: string, query: LeaveDaysQuery): Promise<{
+        totalLeaveDays: number;
+        leaveBalance: number;
+    }>;
+    createLeaveApplication(application: Omit<LeaveApplication, 'id' | 'status'>, user: string): Promise<LeaveApplication>;
     getExpenseClaimDefaults(user: string, _postingDate: string): Promise<ExpenseClaimDefaults>;
     getExpenseClaims(user: string): Promise<ExpenseClaim[]>;
     createExpenseClaim(claim: Omit<ExpenseClaim, 'id' | 'approvalStatus' | 'totalClaimedAmount'>, user: string): Promise<ExpenseClaim>;

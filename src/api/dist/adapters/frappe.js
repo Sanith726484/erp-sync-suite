@@ -204,6 +204,34 @@ export class FrappeAdapter {
             return [];
         }
     }
+    async getNearbyDealers(lat, lng, radiusKm) {
+        // Throws on failure (e.g. dhanacrop_erp not updated on the server) so the map can say why it has no dealers.
+        const res = await this.client.get('api/method/dhanacrop_erp.api.nearby_dealers.get_nearby_dealers', {
+            params: { latitude: lat, longitude: lng, ...(radiusKm ? { radius_km: radiusKm } : {}) },
+        });
+        const m = res.data?.message || {};
+        return {
+            salesPerson: m.sales_person || null,
+            radiusKm: Number(m.radius_km) || radiusKm || 5,
+            zones: (m.zones || []).map((z) => ({
+                name: z.name,
+                territoryName: z.territory_name || z.name,
+                latitude: Number(z.latitude),
+                longitude: Number(z.longitude),
+                radiusKm: Number(z.radius_km),
+            })),
+            dealers: (m.dealers || []).map((d) => ({
+                id: d.name,
+                name: d.customer_name || d.name,
+                mobile: d.mobile_no || undefined,
+                email: d.email_id || undefined,
+                territory: d.territory,
+                latitude: Number(d.latitude),
+                longitude: Number(d.longitude),
+                distanceKm: Number(d.distance_km),
+            })),
+        };
+    }
     async getProducts() {
         try {
             const res = await this.client.get('api/resource/Item', {
@@ -327,54 +355,248 @@ export class FrappeAdapter {
             return null;
         }
     }
+    // Standard ERPNext Sales Order fields, shared by create and update.
+    toSalesOrderPayload(order) {
+        const deliveryDate = order.deliveryDate || order.transactionDate || new Date().toISOString().slice(0, 10);
+        // Standard ERPNext Sales Order fields only. Territory, currency, addresses, taxes and totals
+        // are filled in by ERPNext's own set_missing_values() on insert, exactly as in the desk form.
+        const payload = {
+            customer: order.customer,
+            transaction_date: order.transactionDate,
+            delivery_date: deliveryDate,
+            order_type: order.orderType || 'Sales',
+            ...(order.company ? { company: order.company } : {}),
+            ...(order.sellingPriceList ? { selling_price_list: order.sellingPriceList } : {}),
+            // Always sent so that clearing them on a Draft is saved too.
+            po_no: order.poNo || '',
+            terms: order.terms || '',
+            // Legacy custom fields: only sent when a caller still sets them.
+            ...(order.branch ? { branch: order.branch } : {}),
+            ...(order.state ? { territory: order.state } : {}),
+            ...(order.loanApproved ? { loan_approved: order.loanApproved } : {}),
+            ...(order.typeOfProperty ? { type_of_property: order.typeOfProperty } : {}),
+            items: order.items.map(item => ({
+                item_code: item.itemCode,
+                qty: item.qty,
+                rate: item.rate,
+                delivery_date: item.deliveryDate || deliveryDate,
+                ...(item.uom ? { uom: item.uom, conversion_factor: item.conversionFactor || 1 } : {}),
+                ...(item.priceListRate !== undefined ? { price_list_rate: item.priceListRate } : {}),
+                ...(item.discountPercentage ? { discount_percentage: item.discountPercentage } : {}),
+            })),
+        };
+        return payload;
+    }
+    fromSalesOrder(doc) {
+        return {
+            id: doc.name,
+            customer: doc.customer,
+            customerName: doc.customer_name,
+            company: doc.company,
+            orderType: doc.order_type,
+            transactionDate: doc.transaction_date,
+            deliveryDate: doc.delivery_date,
+            poNo: doc.po_no,
+            sellingPriceList: doc.selling_price_list,
+            terms: doc.terms,
+            state: doc.territory,
+            items: (doc.items || []).map((item) => ({
+                itemCode: item.item_code,
+                itemName: item.item_name,
+                qty: item.qty,
+                rate: item.rate,
+                amount: item.amount,
+                uom: item.uom,
+                conversionFactor: item.conversion_factor,
+                priceListRate: item.price_list_rate,
+                discountPercentage: item.discount_percentage,
+                deliveryDate: item.delivery_date,
+            })),
+            totalQty: doc.total_qty,
+            netTotal: doc.net_total,
+            grandTotal: doc.grand_total,
+            roundedTotal: doc.rounded_total,
+            currency: doc.currency,
+            status: doc.status,
+            docstatus: doc.docstatus,
+        };
+    }
+    // Always inserts a Draft (docstatus 0), as saving a new Sales Order does in the desk form.
+    // Submitting is a separate step: submitOrder().
     async createOrder(order) {
         try {
-            const deliveryDate = order.deliveryDate || order.transactionDate || new Date().toISOString().slice(0, 10);
-            const targetDocstatus = order.docstatus !== undefined ? order.docstatus : 0;
-            const payload = {
-                customer: order.customer,
-                transaction_date: order.transactionDate,
-                delivery_date: deliveryDate,
-                docstatus: targetDocstatus,
-                ...(order.branch ? { branch: order.branch } : {}),
-                ...(order.state ? { territory: order.state, state: order.state } : {}),
-                ...(order.loanApproved ? { loan_approved: order.loanApproved } : {}),
-                ...(order.typeOfProperty ? { type_of_property: order.typeOfProperty, project_type: order.typeOfProperty } : {}),
-                ...(order.notes ? { remarks: order.notes } : {}),
-                items: order.items.map(item => ({
-                    item_code: item.itemCode,
-                    qty: item.qty,
-                    rate: item.rate,
-                    delivery_date: deliveryDate,
-                })),
-            };
-            const res = await this.client.post('api/resource/Sales Order', payload);
-            const created = res.data.data;
+            const res = await this.client.post('api/resource/Sales Order', { ...this.toSalesOrderPayload(order), docstatus: 0 });
+            return this.fromSalesOrder(res.data.data);
+        }
+        catch (err) {
+            throw new Error(this.toErrorMessage(err, 'Failed to save sales order'));
+        }
+    }
+    // Saves changes to a Draft. Sending `items` replaces the child table, as the desk form does.
+    async updateOrder(id, order) {
+        try {
+            const res = await this.client.put(`api/resource/Sales Order/${encodeURIComponent(id)}`, this.toSalesOrderPayload(order));
+            return this.fromSalesOrder(res.data.data);
+        }
+        catch (err) {
+            throw new Error(this.toErrorMessage(err, 'Failed to save sales order'));
+        }
+    }
+    // Draft -> Submitted. Frappe runs the submit hooks (credit limit check etc.) on this transition.
+    async submitOrder(id) {
+        try {
+            const res = await this.client.put(`api/resource/Sales Order/${encodeURIComponent(id)}`, { docstatus: 1 });
+            return this.fromSalesOrder(res.data.data);
+        }
+        catch (err) {
+            throw new Error(this.toErrorMessage(err, 'Failed to submit sales order'));
+        }
+    }
+    async searchLink(doctype, txt, filters) {
+        try {
+            // Same search the desk Link fields use, so the user's permissions and the doctype's search
+            // fields apply. It searches every record, not just a preloaded page of them.
+            const res = await this.client.get('api/method/frappe.desk.search.search_link', {
+                params: {
+                    doctype,
+                    txt,
+                    page_length: 20,
+                    ...(filters ? { filters: JSON.stringify(filters) } : {}),
+                },
+            });
+            const rows = res.data?.message || res.data?.results || [];
+            return rows.map((r) => ({
+                value: r.value,
+                label: r.label && r.label !== r.value ? r.label : undefined,
+                // search_link descriptions repeat the value and contain address HTML; keep a short plain-text tail.
+                description: typeof r.description === 'string'
+                    ? r.description
+                        .replace(/<br\s*\/?>/gi, ', ')
+                        .replace(/<[^>]+>/g, '')
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter((s) => s && s !== r.value)
+                        .slice(0, 3)
+                        .join(' · ') || undefined
+                    : undefined,
+            }));
+        }
+        catch (err) {
+            console.warn(`Notice: ${doctype} search failed:`, err.message || err);
+            return [];
+        }
+    }
+    // Company for a new Sales Order. A user restricted by User Permission sees only their own company;
+    // otherwise the first one is used (Frappe exposes no whitelisted "user default" lookup).
+    async getDefaultCompany() {
+        const res = await this.client.get('api/resource/Company', {
+            params: { fields: JSON.stringify(['name', 'default_currency']), order_by: 'creation asc', limit_page_length: 0 },
+        });
+        const companies = res.data?.data || [];
+        if (companies.length === 0)
+            throw new Error('No Company is visible to your user. Ask your administrator for access.');
+        return { company: companies[0].name, currency: companies[0].default_currency || 'INR' };
+    }
+    async getSalesOrderDefaults(customer, transactionDate) {
+        try {
+            const { company, currency: companyCurrency } = await this.getDefaultCompany();
+            const res = await this.client.get('api/method/erpnext.accounts.party.get_party_details', {
+                params: { party: customer, party_type: 'Customer', company, doctype: 'Sales Order', posting_date: transactionDate },
+            });
+            const p = res.data?.message || {};
+            // Desk form fallback when neither the Customer nor its Customer Group sets a price list:
+            // the default Selling Price List from Selling Settings (readable by Sales Managers only).
+            let sellingPriceList = p.selling_price_list || undefined;
+            if (!sellingPriceList) {
+                sellingPriceList = await this.client.get('api/method/frappe.client.get_single_value', {
+                    params: { doctype: 'Selling Settings', field: 'selling_price_list' },
+                }).then(r => r.data?.message || undefined).catch(() => undefined);
+            }
             return {
-                id: created.name,
-                customer: created.customer,
-                customerName: created.customer_name,
-                transactionDate: created.transaction_date,
-                deliveryDate: created.delivery_date,
-                branch: created.branch,
-                state: created.territory || created.state,
-                loanApproved: created.loan_approved,
-                typeOfProperty: created.type_of_property || created.project_type,
-                notes: created.remarks,
-                items: (created.items || []).map((item) => ({
-                    itemCode: item.item_code,
-                    itemName: item.item_name,
-                    qty: item.qty,
-                    rate: item.rate,
-                    amount: item.amount,
-                })),
-                grandTotal: created.grand_total,
-                status: created.status,
+                company,
+                currency: p.currency || companyCurrency,
+                customerName: p.customer_name,
+                territory: p.territory,
+                sellingPriceList,
+                priceListCurrency: p.price_list_currency,
             };
         }
         catch (err) {
-            const errMsg = err.response?.data?.message || err.response?.data?._server_messages || err.message || 'Failed to create sales order';
-            throw new Error(typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg));
+            throw new Error(this.toErrorMessage(err, 'Unable to load customer details'));
+        }
+    }
+    async getSalesOrderItemDetails(query) {
+        try {
+            const ctx = {
+                item_code: query.itemCode,
+                customer: query.customer,
+                company: query.company,
+                doctype: 'Sales Order',
+                order_type: query.orderType || 'Sales',
+                selling_price_list: query.sellingPriceList,
+                price_list_currency: query.currency,
+                currency: query.currency,
+                conversion_rate: 1,
+                plc_conversion_rate: 1,
+                qty: query.qty,
+                transaction_date: query.transactionDate,
+            };
+            // ERPNext v16 names the argument `ctx`, v15 `args`; Frappe drops the one it doesn't know.
+            const res = await this.client.post('api/method/erpnext.stock.get_item_details.get_item_details', {
+                ctx: JSON.stringify(ctx),
+                args: JSON.stringify(ctx),
+            });
+            const d = res.data?.message || {};
+            const priceListRate = Number(d.price_list_rate) || 0;
+            const discountPercentage = Number(d.discount_percentage) || 0;
+            // The desk form derives rate from price list rate and discount client-side; do the same.
+            const rate = priceListRate
+                ? priceListRate * (1 - discountPercentage / 100)
+                : Number(d.rate) || 0;
+            return {
+                itemCode: d.item_code || query.itemCode,
+                itemName: d.item_name || query.itemCode,
+                description: d.description || undefined,
+                uom: d.uom || d.stock_uom || 'Nos',
+                stockUom: d.stock_uom,
+                conversionFactor: Number(d.conversion_factor) || 1,
+                priceListRate,
+                discountPercentage,
+                rate,
+            };
+        }
+        catch (err) {
+            throw new Error(this.toErrorMessage(err, 'Unable to load item details'));
+        }
+    }
+    async getCustomerCreditStatus(customer, orderAmount, company) {
+        try {
+            // Without a company the server falls back to the user's default company, the same one
+            // ERPNext assigns to a Sales Order created without one.
+            const res = await this.client.get('api/method/dhanacrop_erp.overrides.sales_order.get_sales_order_credit_status', {
+                params: { customer, order_amount: orderAmount || 0, ...(company ? { company } : {}) },
+            });
+            const s = res.data?.message;
+            if (!s)
+                return null;
+            return {
+                company: s.company,
+                currency: s.currency || 'INR',
+                creditLimit: Number(s.credit_limit) || 0,
+                outstanding: Number(s.outstanding) || 0,
+                orderAmount: Number(s.order_amount) || 0,
+                projectedOutstanding: Number(s.projected_outstanding) || 0,
+                creditExceeded: !!s.credit_exceeded,
+                canOverrideCredit: !!s.can_override_credit,
+                overdueLimit: Number(s.overdue_limit) || 0,
+                overdueAmount: Number(s.overdue_amount) || 0,
+                overdueExceeded: !!s.overdue_exceeded,
+                canOverrideOverdue: !!s.can_override_overdue,
+            };
+        }
+        catch (err) {
+            console.warn('Notice: Unable to fetch customer credit status:', err.message || err);
+            return null;
         }
     }
     async saveGpsLocation(lat, lng, user) {
@@ -440,6 +662,40 @@ export class FrappeAdapter {
             console.error('Error fetching GPS logs:', err);
             return [];
         }
+    }
+    // Frappe's _server_messages is a JSON array of JSON-encoded {message} objects; unwrap it into readable text.
+    toErrorMessage(err, fallback) {
+        let serverMsg;
+        try {
+            serverMsg = JSON.parse(err.response?.data?._server_messages || '[]')
+                .map((m) => JSON.parse(m).message)
+                .join('\n')
+                .replace(/<[^>]+>/g, '') || undefined;
+        }
+        catch {
+            serverMsg = undefined;
+        }
+        const errMsg = serverMsg || err.response?.data?.message || err.message || fallback;
+        return typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg);
+    }
+    // HRMS get_{expense,leave}_approval_details: department approvers plus the employee's own approver.
+    async getApprovalDetails(kind, employee) {
+        const data = await this.client.get(`api/method/hrms.api.get_${kind}_approval_details`, { params: { employee } })
+            .then(r => r.data?.message || {})
+            .catch(async () => {
+            // HRMS also checks Department read permission, which plain Employee users often lack.
+            // Fall back to the approver set directly on the Employee record.
+            const res = await this.client.get('api/method/frappe.client.get_value', {
+                params: { doctype: 'Employee', fieldname: `${kind}_approver`, filters: JSON.stringify({ name: employee }) },
+            }).catch(() => null);
+            return { [`${kind}_approver`]: res?.data?.message?.[`${kind}_approver`] };
+        });
+        const approver = data[`${kind}_approver`] || undefined;
+        const approvers = (data.department_approvers || []).map((a) => ({ id: a.name, fullName: a.full_name }));
+        if (approver && !approvers.some(a => a.id === approver)) {
+            approvers.push({ id: approver, fullName: data[`${kind}_approver_name`] });
+        }
+        return { approver, approvers, mandatory: !!data.is_mandatory };
     }
     async resolveEmployee(username) {
         try {
@@ -640,9 +896,7 @@ export class FrappeAdapter {
         // Approver list, cost center and payable account come from the same whitelisted HRMS
         // endpoints the PWA uses; each falls back gracefully if HRMS or the permission is missing.
         const [approval, companyDefaults, companyCurrency] = await Promise.all([
-            this.client.get('api/method/hrms.api.get_expense_approval_details', { params: { employee } })
-                .then(r => r.data?.message || {})
-                .catch(() => ({})),
+            this.getApprovalDetails('expense', employee),
             this.client.get('api/method/hrms.api.get_company_cost_center_and_expense_account', { params: { company } })
                 .then(r => r.data?.message || {})
                 .catch(() => ({})),
@@ -657,11 +911,7 @@ export class FrappeAdapter {
             });
             exchangeRate = rateRes.data?.message || 1;
         }
-        const expenseApprover = approval.expense_approver || empDetails.expense_approver || undefined;
-        const approvers = (approval.department_approvers || []).map((a) => ({ id: a.name, fullName: a.full_name }));
-        if (expenseApprover && !approvers.some((a) => a.id === expenseApprover)) {
-            approvers.push({ id: expenseApprover, fullName: approval.expense_approver_name });
-        }
+        const expenseApprover = approval.approver || empDetails.expense_approver || undefined;
         return {
             employee,
             employeeName: empDetails.employee_name,
@@ -670,8 +920,8 @@ export class FrappeAdapter {
             companyCurrency,
             exchangeRate,
             expenseApprover,
-            approvers,
-            approverMandatory: !!approval.is_mandatory,
+            approvers: approval.approvers,
+            approverMandatory: approval.mandatory,
             costCenter: companyDefaults.cost_center || undefined,
             payableAccount: companyDefaults.default_expense_claim_payable_account || undefined,
         };
@@ -724,19 +974,7 @@ export class FrappeAdapter {
             };
         }
         catch (err) {
-            // _server_messages is a JSON array of JSON-encoded {message} objects; unwrap it into readable text.
-            let serverMsg;
-            try {
-                serverMsg = JSON.parse(err.response?.data?._server_messages || '[]')
-                    .map((m) => JSON.parse(m).message)
-                    .join('\n')
-                    .replace(/<[^>]+>/g, '') || undefined;
-            }
-            catch {
-                serverMsg = undefined;
-            }
-            const errMsg = serverMsg || err.response?.data?.message || err.message || 'Failed to create expense claim';
-            throw new Error(typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg));
+            throw new Error(this.toErrorMessage(err, 'Failed to create expense claim'));
         }
     }
     async getEmployeeAdvances(user) {
@@ -780,6 +1018,145 @@ export class FrappeAdapter {
         catch (err) {
             console.warn('Employee advance query notice (HRMS may not be installed yet):', err.message || err);
             return [];
+        }
+    }
+    async getLeaveBalances(_user) {
+        // Balance map is computed by HRMS for the session user's employee record.
+        try {
+            const res = await this.client.get('api/method/hrms.api.get_leave_balance_map');
+            const map = res.data?.message || {};
+            return Object.keys(map).map(leaveType => ({
+                leaveType,
+                allocatedLeaves: map[leaveType]?.allocated_leaves || 0,
+                balanceLeaves: map[leaveType]?.balance_leaves || 0,
+            }));
+        }
+        catch (err) {
+            console.warn('Leave balance query notice (HRMS may not be installed yet):', err.message || err);
+            return [];
+        }
+    }
+    async getLeaveApplications(user) {
+        const employee = await this.resolveEmployee(user);
+        if (!employee)
+            return [];
+        try {
+            const res = await this.client.get('api/method/hrms.api.get_leave_applications', { params: { employee } });
+            return (res.data?.message || []).map((a) => this.mapLeaveApplication(a));
+        }
+        catch (err) {
+            console.warn('Leave application query notice (HRMS may not be installed yet):', err.message || err);
+            return [];
+        }
+    }
+    mapLeaveApplication(a) {
+        return {
+            id: a.name,
+            employee: a.employee,
+            leaveType: a.leave_type,
+            fromDate: a.from_date,
+            toDate: a.to_date,
+            halfDay: !!a.half_day,
+            halfDayDate: a.half_day_date || undefined,
+            totalLeaveDays: a.total_leave_days,
+            leaveBalance: a.leave_balance,
+            description: a.description,
+            leaveApprover: a.leave_approver,
+            postingDate: a.posting_date,
+            // Sites with a workflow report the workflow state instead of the plain status
+            status: (a.workflow_state_field && a[a.workflow_state_field]) || a.status,
+            docstatus: a.docstatus,
+        };
+    }
+    async getHolidays(user) {
+        const employee = await this.resolveEmployee(user);
+        if (!employee)
+            return [];
+        try {
+            const res = await this.client.get('api/method/hrms.api.get_holidays_for_employee', { params: { employee } });
+            return (res.data?.message || []).map((h) => ({ date: h.holiday_date, description: h.description }));
+        }
+        catch (err) {
+            console.warn('Holiday query notice:', err.message || err);
+            return [];
+        }
+    }
+    async getLeaveApplicationDefaults(user, date) {
+        const employee = await this.resolveEmployee(user);
+        if (!employee) {
+            throw new Error('No Employee record is linked to your user account. Contact HR to link one.');
+        }
+        const [empDetails, leaveTypes, approval] = await Promise.all([
+            this.client.get('api/method/frappe.client.get_value', {
+                params: {
+                    doctype: 'Employee',
+                    fieldname: JSON.stringify(['employee_name', 'company', 'leave_approver']),
+                    filters: JSON.stringify({ name: employee }),
+                },
+            }).then(r => r.data?.message || {}),
+            // Only leave types the employee has an allocation for, plus Leave Without Pay types
+            this.client.get('api/method/hrms.api.get_leave_types', { params: { employee, date } })
+                .then(r => (r.data?.message || [])),
+            this.getApprovalDetails('leave', employee),
+        ]);
+        return {
+            employee,
+            employeeName: empDetails.employee_name,
+            company: empDetails.company,
+            leaveTypes,
+            leaveApprover: approval.approver || empDetails.leave_approver || undefined,
+            approvers: approval.approvers,
+            approverMandatory: approval.mandatory,
+        };
+    }
+    async getLeaveDays(user, query) {
+        const employee = await this.resolveEmployee(user);
+        if (!employee)
+            return { totalLeaveDays: 0, leaveBalance: 0 };
+        const base = 'api/method/hrms.hr.doctype.leave_application.leave_application';
+        const [days, balance] = await Promise.all([
+            this.client.get(`${base}.get_number_of_leave_days`, {
+                params: {
+                    employee,
+                    leave_type: query.leaveType,
+                    from_date: query.fromDate,
+                    to_date: query.toDate,
+                    half_day: query.halfDay ? 1 : 0,
+                    half_day_date: query.halfDay ? query.halfDayDate : undefined,
+                },
+            }).then(r => r.data?.message || 0),
+            this.client.get(`${base}.get_leave_balance_on`, {
+                params: {
+                    employee,
+                    leave_type: query.leaveType,
+                    date: query.fromDate,
+                    to_date: query.toDate,
+                    consider_all_leaves_in_the_allocation_period: 1,
+                },
+            }).then(r => r.data?.message || 0).catch(() => 0),
+        ]);
+        return { totalLeaveDays: days, leaveBalance: balance };
+    }
+    async createLeaveApplication(application, user) {
+        try {
+            const defaults = await this.getLeaveApplicationDefaults(user, application.fromDate);
+            const res = await this.client.post('api/resource/Leave Application', {
+                employee: defaults.employee,
+                company: defaults.company,
+                leave_type: application.leaveType,
+                from_date: application.fromDate,
+                to_date: application.toDate,
+                half_day: application.halfDay ? 1 : 0,
+                half_day_date: application.halfDay ? application.halfDayDate : undefined,
+                description: application.description,
+                leave_approver: application.leaveApprover || defaults.leaveApprover,
+                posting_date: application.postingDate,
+                status: 'Open',
+            });
+            return this.mapLeaveApplication(res.data.data);
+        }
+        catch (err) {
+            throw new Error(this.toErrorMessage(err, 'Failed to create leave application'));
         }
     }
     async checkInVisit(visit) {

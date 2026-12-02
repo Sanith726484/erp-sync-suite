@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { StyleSheet, Text, View, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ErpClientManager, ExpenseClaim, ExpenseClaimItem, ExpenseClaimDefaults } from '../../api';
+import { DateStepper, SelectField, ReadOnlyField, FieldLabel, fieldStyles } from './FormFields';
+import { todayISO, formatDisplayDate } from '../utils/dates';
 
 interface ExpenseClaimFormProps {
   visible: boolean;
@@ -10,27 +12,6 @@ interface ExpenseClaimFormProps {
   onClose: () => void;
   onCreated: (claim: ExpenseClaim) => void;
 }
-
-// Local calendar date (toISOString would shift to UTC and can land on the previous day)
-const toLocalISO = (d: Date): string => {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-
-const shiftISO = (iso: string, days: number): string => {
-  const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  // Expenses cannot be claimed for a future date
-  return d > new Date() ? iso : toLocalISO(d);
-};
-
-const formatDisplayDate = (iso: string, withYear = true): string => {
-  const parsed = new Date(`${iso}T00:00:00`);
-  if (isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleDateString('en-GB', withYear
-    ? { day: 'numeric', month: 'short', year: 'numeric' }
-    : { day: 'numeric', month: 'short' });
-};
 
 interface ItemDraft {
   expenseType: string;
@@ -42,35 +23,11 @@ interface ItemDraft {
 
 const emptyItem = (): ItemDraft => ({
   expenseType: '',
-  expenseDate: toLocalISO(new Date()),
+  expenseDate: todayISO(),
   amount: '',
   sanctionedAmount: '',
   description: '',
 });
-
-const DateStepper: React.FC<{ value: string; onChange: (iso: string) => void }> = ({ value, onChange }) => (
-  <View style={styles.dateNavRow}>
-    <TouchableOpacity onPress={() => onChange(shiftISO(value, -1))} style={styles.dateNavBtn}>
-      <Ionicons name="chevron-back" size={16} color="#94a3b8" />
-    </TouchableOpacity>
-    <View style={styles.datePillDisplay}>
-      <Ionicons name="calendar-outline" size={14} color="#10b981" style={{ marginRight: 6 }} />
-      <Text style={styles.selectText}>{formatDisplayDate(value)}</Text>
-    </View>
-    <TouchableOpacity onPress={() => onChange(shiftISO(value, 1))} style={styles.dateNavBtn}>
-      <Ionicons name="chevron-forward" size={16} color="#94a3b8" />
-    </TouchableOpacity>
-  </View>
-);
-
-const ReadOnlyField: React.FC<{ label: string; value?: string }> = ({ label, value }) => (
-  <>
-    <Text style={styles.inputLabel}>{label}</Text>
-    <View style={[styles.textInput, styles.readOnlyInput]}>
-      <Text style={value ? styles.readOnlyText : styles.placeholderText}>{value || 'Not set'}</Text>
-    </View>
-  </>
-);
 
 export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, currentUser, expenseTypes, onClose, onCreated }) => {
   const [tab, setTab] = useState<'expenses' | 'totals'>('expenses');
@@ -78,9 +35,8 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
   const [defaultsError, setDefaultsError] = useState<string | null>(null);
   const [loadingDefaults, setLoadingDefaults] = useState(false);
 
-  const [postingDate, setPostingDate] = useState(() => toLocalISO(new Date()));
+  const [postingDate, setPostingDate] = useState(() => todayISO());
   const [expenseApprover, setExpenseApprover] = useState('');
-  const [isApproverPickerOpen, setIsApproverPickerOpen] = useState(false);
   const [expenses, setExpenses] = useState<ExpenseClaimItem[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -88,7 +44,6 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
   const [isItemSheetOpen, setIsItemSheetOpen] = useState(false);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [itemDraft, setItemDraft] = useState<ItemDraft>(emptyItem);
-  const [isTypePickerOpen, setIsTypePickerOpen] = useState(false);
 
   const currency = defaults?.currency || 'INR';
   const formatAmount = (value: number): string =>
@@ -115,9 +70,8 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
     } else {
       // Start every new claim from a clean form
       setTab('expenses');
-      setPostingDate(toLocalISO(new Date()));
+      setPostingDate(todayISO());
       setExpenses([]);
-      setIsApproverPickerOpen(false);
     }
   }, [visible, currentUser]);
 
@@ -138,7 +92,6 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
       });
     }
     setEditingIdx(idx);
-    setIsTypePickerOpen(false);
     setIsItemSheetOpen(true);
   };
 
@@ -199,11 +152,6 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
     }
   };
 
-  const approverLabel = (id: string) => {
-    const match = defaults?.approvers.find(a => a.id === id);
-    return match?.fullName ? `${match.fullName} (${id})` : id;
-  };
-
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalContainer}>
@@ -238,41 +186,17 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
           <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
             {tab === 'expenses' ? (
               <>
-                <Text style={styles.inputLabel}>
-                  Expense Approver{defaults?.approverMandatory ? ' *' : ''}
-                </Text>
-                <TouchableOpacity style={styles.selectInput} onPress={() => setIsApproverPickerOpen(prev => !prev)}>
-                  <Text style={expenseApprover ? styles.selectText : styles.placeholderText} numberOfLines={1}>
-                    {expenseApprover ? approverLabel(expenseApprover) : 'Select expense approver'}
-                  </Text>
-                  <Ionicons name={isApproverPickerOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#94a3b8" />
-                </TouchableOpacity>
-                {isApproverPickerOpen && (
-                  <View style={styles.pickerList}>
-                    {!defaults || defaults.approvers.length === 0 ? (
-                      <Text style={styles.pickerEmpty}>No expense approvers set for your department.</Text>
-                    ) : (
-                      defaults.approvers.map(a => (
-                        <TouchableOpacity
-                          key={a.id}
-                          style={[styles.pickerItem, a.id === expenseApprover && styles.pickerItemActive]}
-                          onPress={() => { setExpenseApprover(a.id); setIsApproverPickerOpen(false); }}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.pickerItemText, a.id === expenseApprover && { color: '#10b981' }]}>
-                              {a.fullName || a.id}
-                            </Text>
-                            {a.fullName ? <Text style={styles.pickerItemSub}>{a.id}</Text> : null}
-                          </View>
-                          {a.id === expenseApprover && <Ionicons name="checkmark" size={16} color="#10b981" />}
-                        </TouchableOpacity>
-                      ))
-                    )}
-                  </View>
-                )}
+                <SelectField
+                  label="Expense Approver"
+                  required={defaults?.approverMandatory}
+                  value={expenseApprover}
+                  options={(defaults?.approvers || []).map(a => ({ value: a.id, label: a.fullName || a.id, sublabel: a.fullName ? a.id : undefined }))}
+                  placeholder="Select expense approver"
+                  emptyText="No expense approvers set for your department."
+                  onChange={setExpenseApprover}
+                />
 
-                <Text style={styles.inputLabel}>Posting Date *</Text>
-                <DateStepper value={postingDate} onChange={setPostingDate} />
+                <DateStepper label="Posting Date" required value={postingDate} onChange={setPostingDate} maxDate={todayISO()} />
 
                 {/* Expenses child table */}
                 <View style={styles.expensesHeader}>
@@ -352,38 +276,27 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
             <View style={styles.sheet}>
               <Text style={styles.sheetTitle}>{editingIdx === null ? 'New Expense' : 'Edit Expense'}</Text>
               <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
-                <Text style={styles.inputLabel}>Expense Date *</Text>
-                <DateStepper value={itemDraft.expenseDate} onChange={d => setItemDraft(prev => ({ ...prev, expenseDate: d }))} />
+                <DateStepper
+                  label="Expense Date"
+                  required
+                  value={itemDraft.expenseDate}
+                  onChange={d => setItemDraft(prev => ({ ...prev, expenseDate: d }))}
+                  maxDate={todayISO()}
+                />
 
-                <Text style={styles.inputLabel}>Expense Claim Type *</Text>
-                <TouchableOpacity style={styles.selectInput} onPress={() => setIsTypePickerOpen(prev => !prev)}>
-                  <Text style={itemDraft.expenseType ? styles.selectText : styles.placeholderText}>
-                    {itemDraft.expenseType || 'Select expense type'}
-                  </Text>
-                  <Ionicons name={isTypePickerOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#94a3b8" />
-                </TouchableOpacity>
-                {isTypePickerOpen && (
-                  <View style={styles.pickerList}>
-                    {expenseTypes.length === 0 ? (
-                      <Text style={styles.pickerEmpty}>No expense types configured in ERPNext.</Text>
-                    ) : (
-                      expenseTypes.map(type => (
-                        <TouchableOpacity
-                          key={type}
-                          style={[styles.pickerItem, type === itemDraft.expenseType && styles.pickerItemActive]}
-                          onPress={() => { setItemDraft(prev => ({ ...prev, expenseType: type })); setIsTypePickerOpen(false); }}
-                        >
-                          <Text style={[styles.pickerItemText, type === itemDraft.expenseType && { color: '#10b981' }]}>{type}</Text>
-                          {type === itemDraft.expenseType && <Ionicons name="checkmark" size={16} color="#10b981" />}
-                        </TouchableOpacity>
-                      ))
-                    )}
-                  </View>
-                )}
+                <SelectField
+                  label="Expense Claim Type"
+                  required
+                  value={itemDraft.expenseType}
+                  options={expenseTypes.map(type => ({ value: type, label: type }))}
+                  placeholder="Select expense type"
+                  emptyText="No expense types configured in ERPNext."
+                  onChange={type => setItemDraft(prev => ({ ...prev, expenseType: type }))}
+                />
 
-                <Text style={styles.inputLabel}>Description</Text>
+                <FieldLabel label="Description" />
                 <TextInput
-                  style={[styles.textInput, styles.textArea]}
+                  style={[fieldStyles.textInput, fieldStyles.textArea]}
                   value={itemDraft.description}
                   onChangeText={text => setItemDraft(prev => ({ ...prev, description: text }))}
                   placeholder="What was this expense for?"
@@ -391,9 +304,9 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
                   multiline
                 />
 
-                <Text style={styles.inputLabel}>Amount *</Text>
+                <FieldLabel label="Amount" required />
                 <TextInput
-                  style={styles.textInput}
+                  style={fieldStyles.textInput}
                   value={itemDraft.amount}
                   // Sanctioned amount follows the claimed amount until edited, as in the HRMS form
                   onChangeText={text => setItemDraft(prev => ({
@@ -406,9 +319,9 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
                   keyboardType="decimal-pad"
                 />
 
-                <Text style={styles.inputLabel}>Sanctioned Amount</Text>
+                <FieldLabel label="Sanctioned Amount" />
                 <TextInput
-                  style={styles.textInput}
+                  style={fieldStyles.textInput}
                   value={itemDraft.sanctionedAmount}
                   onChangeText={text => setItemDraft(prev => ({ ...prev, sanctionedAmount: text }))}
                   placeholder="0.00"
@@ -515,90 +428,6 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontWeight: '700',
   },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#94a3b8',
-    marginBottom: 6,
-    marginTop: 14,
-  },
-  selectInput: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#090d16',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-  },
-  selectText: {
-    color: '#ffffff',
-    fontSize: 14,
-    flexShrink: 1,
-  },
-  placeholderText: {
-    color: '#475569',
-    fontSize: 14,
-  },
-  pickerList: {
-    backgroundColor: '#090d16',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    borderRadius: 10,
-    marginTop: 6,
-    overflow: 'hidden',
-  },
-  pickerEmpty: {
-    color: '#64748b',
-    fontSize: 12.5,
-    padding: 12,
-  },
-  pickerItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
-  },
-  pickerItemActive: {
-    backgroundColor: 'rgba(16, 185, 129, 0.08)',
-  },
-  pickerItemText: {
-    color: '#e2e8f0',
-    fontSize: 14,
-  },
-  pickerItemSub: {
-    color: '#64748b',
-    fontSize: 11.5,
-    marginTop: 2,
-  },
-  dateNavRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  dateNavBtn: {
-    padding: 11,
-    backgroundColor: '#090d16',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    borderRadius: 10,
-  },
-  datePillDisplay: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#090d16',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    borderRadius: 10,
-    paddingVertical: 11,
-  },
   expensesHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -672,27 +501,6 @@ const styles = StyleSheet.create({
     color: '#e2e8f0',
     fontSize: 14,
     fontWeight: '700',
-  },
-  textInput: {
-    backgroundColor: '#090d16',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    color: '#ffffff',
-    fontSize: 14,
-  },
-  textArea: {
-    minHeight: 80,
-    textAlignVertical: 'top',
-  },
-  readOnlyInput: {
-    backgroundColor: '#0b111c',
-  },
-  readOnlyText: {
-    color: '#cbd5e1',
-    fontSize: 14,
   },
   warningText: {
     color: '#f59e0b',

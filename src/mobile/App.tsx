@@ -1,14 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { StyleSheet, Text, View, TouchableOpacity, StatusBar, Platform, Modal, ScrollView, Image, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { ErpClientManager, GpsLog, Visit, Customer, CompanyBranding, UserProfile, AttendanceLog } from '../api';
+import { ErpClientManager, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, NearbyDealersResult } from '../api';
 import { LoginScreen } from './screens/LoginScreen';
 import { TrackingScreen } from './screens/TrackingScreen';
 import { OrderBookingScreen } from './screens/OrderBookingScreen';
 import { ExpensesScreen } from './screens/ExpensesScreen';
+import { LeavesScreen } from './screens/LeavesScreen';
 import { MobileMap } from './components/MobileMap';
 import { LocationTracker } from './services/LocationTracker';
+import { distanceKm, LatLng } from './utils/geo';
+
+// Re-ask the server for nearby dealers once the salesperson has moved this far from the last query point.
+const NEARBY_REFETCH_KM = 0.1;
 
 // Enable Network inspection in Expo Go / React Native DevTools
 if (__DEV__) {
@@ -65,7 +70,7 @@ function MainApp() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [username, setUsername] = useState('');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [activeTab, setActiveTab] = useState<'tracking' | 'booking' | 'map' | 'expenses'>('tracking');
+  const [activeTab, setActiveTab] = useState<'tracking' | 'booking' | 'map' | 'leaves' | 'expenses'>('tracking');
   const [logs, setLogs] = useState<GpsLog[]>([]);
   const [visits, setVisits] = useState<Visit[]>([]);
   const [loadingMap, setLoadingMap] = useState(false);
@@ -234,7 +239,46 @@ function MainApp() {
     }
   };
 
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [myPosition, setMyPosition] = useState<LatLng | null>(null);
+  const [nearby, setNearby] = useState<NearbyDealersResult | null>(null);
+  const [nearbyError, setNearbyError] = useState<string | null>(null);
+  const [nearbyRefreshKey, setNearbyRefreshKey] = useState(0);
+  const lastNearbyQueryRef = useRef<LatLng | null>(null);
+  const nearbyRequestIdRef = useRef(0);
+  const isViewingToday = toDateISO(mapDate) === toDateISO(new Date());
+
+  // Dealers move with the salesperson: watch GPS while the Map tab shows today, and re-query
+  // the server (which applies the Zone + radius rule) whenever they've moved NEARBY_REFETCH_KM.
+  useEffect(() => {
+    if (!isLoggedIn || activeTab !== 'map' || !isViewingToday) return;
+    const client = ErpClientManager.getClient();
+    if (!client.getNearbyDealers) return;
+    lastNearbyQueryRef.current = null;
+
+    const onPosition = async (pos: LatLng) => {
+      setMyPosition(pos);
+      const last = lastNearbyQueryRef.current;
+      if (last && distanceKm(last, pos) < NEARBY_REFETCH_KM) return;
+      lastNearbyQueryRef.current = pos;
+      const requestId = ++nearbyRequestIdRef.current;
+      try {
+        const result = await client.getNearbyDealers!(pos.latitude, pos.longitude);
+        if (requestId !== nearbyRequestIdRef.current) return; // a newer position already superseded this one
+        setNearby(result);
+        setNearbyError(null);
+      } catch (err: any) {
+        if (requestId !== nearbyRequestIdRef.current) return;
+        lastNearbyQueryRef.current = null; // retry on the next GPS update
+        setNearbyError(err?.response?.data?.exception || err?.message || 'Unable to load nearby dealers.');
+      }
+    };
+
+    const stopWatching = LocationTracker.watchPosition(pos => void onPosition(pos));
+    return () => {
+      stopWatching();
+      nearbyRequestIdRef.current++; // drop any in-flight response
+    };
+  }, [isLoggedIn, activeTab, isViewingToday, nearbyRefreshKey]);
 
   const loadMapData = async (dateOverride?: Date) => {
     if (!isLoggedIn || activeTab !== 'map') return;
@@ -242,14 +286,12 @@ function MainApp() {
     try {
       const dateISO = toDateISO(dateOverride || mapDate);
       const client = ErpClientManager.getClient();
-      const [gpsLogs, visitsList, customersList] = await Promise.all([
+      const [gpsLogs, visitsList] = await Promise.all([
         client.getGpsLocationLogs(username, dateISO),
         client.getVisits(username, dateISO),
-        client.getCustomers()
       ]);
       setLogs(gpsLogs);
       setVisits(visitsList);
-      setCustomers(customersList);
     } catch (err) {
       console.error('Failed to load map logs:', err);
     } finally {
@@ -306,6 +348,7 @@ function MainApp() {
           {activeTab === 'tracking' && 'Home'}
           {activeTab === 'booking' && 'Order Booking'}
           {activeTab === 'map' && 'Route Map'}
+          {activeTab === 'leaves' && 'Leaves & Holidays'}
           {activeTab === 'expenses' && 'Expense Claims'}
         </Text>
 
@@ -371,6 +414,7 @@ function MainApp() {
       <View style={styles.content}>
         {activeTab === 'tracking' && <TrackingScreen currentUser={username} />}
         {activeTab === 'booking' && <OrderBookingScreen currentUser={username} />}
+        {activeTab === 'leaves' && <LeavesScreen currentUser={username} />}
         {activeTab === 'expenses' && <ExpensesScreen currentUser={username} currency={branding?.defaultCurrency} />}
         {activeTab === 'map' && (() => {
           const timelineLogs = [...logs].slice(-8).reverse();
@@ -381,13 +425,18 @@ function MainApp() {
             <View style={styles.mapScreen}>
               <View style={styles.mapHeader}>
                 <Text style={styles.mapTitle}>Today's Route</Text>
-                <TouchableOpacity onPress={() => loadMapData()} disabled={loadingMap}>
+                <TouchableOpacity onPress={() => { void loadMapData(); setNearbyRefreshKey(k => k + 1); }} disabled={loadingMap}>
                   <Text style={styles.refreshText}>{loadingMap ? 'Refreshing...' : 'Refresh Route'}</Text>
                 </TouchableOpacity>
               </View>
 
               <View style={styles.mapContainerFixed}>
-                <MobileMap logs={logs} visits={visits} customers={customers} />
+                <MobileMap
+                  logs={logs}
+                  visits={visits}
+                  position={isViewingToday ? myPosition : null}
+                  proximity={isViewingToday ? nearby : null}
+                />
               </View>
 
               <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
@@ -437,6 +486,46 @@ function MainApp() {
                     </Text>
                   </TouchableOpacity>
                 </View>
+
+                {/* Nearby Dealers Card: only dealers in my Zone(s) and within the radius around me */}
+                {isViewingToday && (
+                  <View style={styles.gpsCard}>
+                    <View style={styles.gpsCardHeaderRow}>
+                      <View style={styles.gpsCardIconWrap}>
+                        <Ionicons name="storefront-outline" size={16} color="#10b981" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.gpsCardTitle}>Nearby dealers</Text>
+                        <Text style={styles.timelineEntryCount}>
+                          {nearby
+                            ? `${nearby.dealers.length} within ${nearby.radiusKm} km · ${nearby.zones.map(z => z.territoryName).join(', ') || 'no zone'}`
+                            : myPosition ? 'Loading...' : 'Waiting for GPS...'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {nearbyError ? (
+                      <Text style={styles.recentLogsEmpty}>Could not load nearby dealers: {nearbyError}</Text>
+                    ) : nearby && !nearby.salesPerson ? (
+                      <Text style={styles.recentLogsEmpty}>Your user is not linked to a Sales Person (via Employee), so no zone is assigned.</Text>
+                    ) : nearby && nearby.zones.length === 0 ? (
+                      <Text style={styles.recentLogsEmpty}>No zone with a center and radius is assigned to you. Ask your manager to add you to a Territory's Sales Team.</Text>
+                    ) : nearby && nearby.dealers.length === 0 ? (
+                      <Text style={styles.recentLogsEmpty}>No dealers from your zone within {nearby.radiusKm} km of you.</Text>
+                    ) : (
+                      nearby?.dealers.map((d, index) => (
+                        <View key={d.id} style={styles.nearbyDealerRow}>
+                          <Text style={styles.nearbyDealerIndex}>{index + 1}</Text>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.nearbyDealerName} numberOfLines={1}>{d.name}</Text>
+                            <Text style={styles.recentLogsEmpty}>{d.territory}</Text>
+                          </View>
+                          <Text style={styles.nearbyDealerDistance}>{d.distanceKm.toFixed(1)} km</Text>
+                        </View>
+                      ))
+                    )}
+                  </View>
+                )}
 
                 {/* Location Timeline Card */}
                 <View style={styles.timelineCard}>
@@ -662,6 +751,18 @@ function MainApp() {
         </TouchableOpacity>
 
         <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'leaves' && styles.tabItemActive]}
+          onPress={() => setActiveTab('leaves')}
+        >
+          <Ionicons
+            name={activeTab === 'leaves' ? 'calendar' : 'calendar-outline'}
+            size={22}
+            color={activeTab === 'leaves' ? '#10b981' : '#65778a'}
+          />
+          <Text style={[styles.tabText, activeTab === 'leaves' && styles.tabTextActive]}>Leaves</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
           style={[styles.tabItem, activeTab === 'expenses' && styles.tabItemActive]}
           onPress={() => setActiveTab('expenses')}
         >
@@ -799,6 +900,37 @@ const styles = StyleSheet.create({
     color: '#10b981',
     fontWeight: '700',
     fontSize: 13,
+  },
+  nearbyDealerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#1e293b',
+  },
+  nearbyDealerIndex: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#3b82f6',
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+    textAlign: 'center',
+    lineHeight: 22,
+    marginRight: 10,
+    overflow: 'hidden',
+  },
+  nearbyDealerName: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  nearbyDealerDistance: {
+    color: '#10b981',
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginLeft: 8,
   },
   gpsCard: {
     backgroundColor: '#090d16',
