@@ -17,6 +17,25 @@ export interface Customer {
     latitude?: number;
     longitude?: number;
 }
+export interface SalesZone {
+    name: string;
+    territoryName: string;
+    latitude: number;
+    longitude: number;
+    radiusKm: number;
+}
+export interface NearbyDealer extends Customer {
+    territory: string;
+    latitude: number;
+    longitude: number;
+    distanceKm: number;
+}
+export interface NearbyDealersResult {
+    salesPerson: string | null;
+    radiusKm: number;
+    zones: SalesZone[];
+    dealers: NearbyDealer[];
+}
 export interface Product {
     id: string;
     name: string;
@@ -29,13 +48,27 @@ export interface OrderItem {
     qty: number;
     rate: number;
     amount: number;
+    uom?: string;
+    conversionFactor?: number;
+    priceListRate?: number;
+    discountPercentage?: number;
+    deliveryDate?: string;
 }
+export type SalesOrderType = 'Sales' | 'Maintenance' | 'Shopping Cart';
 export interface Order {
     id?: string;
     customer: string;
     customerName?: string;
+    company?: string;
+    orderType?: SalesOrderType;
     transactionDate: string;
     deliveryDate?: string;
+    poNo?: string;
+    sellingPriceList?: string;
+    terms?: string;
+    totalQty?: number;
+    netTotal?: number;
+    roundedTotal?: number;
     branch?: string;
     state?: string;
     loanApproved?: string;
@@ -48,6 +81,54 @@ export interface Order {
     currency?: string;
     baseCurrency?: string;
     baseGrandTotal?: number;
+}
+export interface LinkOption {
+    value: string;
+    label?: string;
+    description?: string;
+}
+export interface SalesOrderDefaults {
+    company: string;
+    currency: string;
+    customerName?: string;
+    territory?: string;
+    sellingPriceList?: string;
+    priceListCurrency?: string;
+}
+export interface SalesOrderItemQuery {
+    itemCode: string;
+    customer: string;
+    company: string;
+    sellingPriceList: string;
+    currency: string;
+    qty: number;
+    transactionDate: string;
+    orderType?: SalesOrderType;
+}
+export interface SalesOrderItemDetails {
+    itemCode: string;
+    itemName: string;
+    description?: string;
+    uom: string;
+    stockUom?: string;
+    conversionFactor: number;
+    priceListRate: number;
+    discountPercentage: number;
+    rate: number;
+}
+export interface CustomerCreditStatus {
+    company?: string;
+    currency: string;
+    creditLimit: number;
+    outstanding: number;
+    orderAmount: number;
+    projectedOutstanding: number;
+    creditExceeded: boolean;
+    canOverrideCredit: boolean;
+    overdueLimit: number;
+    overdueAmount: number;
+    overdueExceeded: boolean;
+    canOverrideOverdue: boolean;
 }
 export interface GpsLog {
     id?: string;
@@ -117,7 +198,7 @@ export interface ExpenseClaim {
     costCenter?: string;
     payableAccount?: string;
 }
-export interface ExpenseApprover {
+export interface Approver {
     id: string;
     fullName?: string;
 }
@@ -129,7 +210,7 @@ export interface ExpenseClaimDefaults {
     companyCurrency?: string;
     exchangeRate: number;
     expenseApprover?: string;
-    approvers: ExpenseApprover[];
+    approvers: Approver[];
     approverMandatory: boolean;
     costCenter?: string;
     payableAccount?: string;
@@ -144,4 +225,45 @@ export interface EmployeeAdvance {
     returnAmount: number;
     balanceAmount: number;
     status?: string;
+}
+export interface LeaveBalance {
+    leaveType: string;
+    allocatedLeaves: number;
+    balanceLeaves: number;
+}
+export interface LeaveApplication {
+    id?: string;
+    employee?: string;
+    leaveType: string;
+    fromDate: string;
+    toDate: string;
+    halfDay?: boolean;
+    halfDayDate?: string;
+    totalLeaveDays?: number;
+    leaveBalance?: number;
+    description?: string;
+    leaveApprover?: string;
+    postingDate?: string;
+    status?: 'Open' | 'Approved' | 'Rejected' | 'Cancelled';
+    docstatus?: 0 | 1 | 2;
+}
+export interface Holiday {
+    date: string;
+    description: string;
+}
+export interface LeaveApplicationDefaults {
+    employee: string;
+    employeeName?: string;
+    company?: string;
+    leaveTypes: string[];
+    leaveApprover?: string;
+    approvers: Approver[];
+    approverMandatory: boolean;
+}
+export interface LeaveDaysQuery {
+    leaveType: string;
+    fromDate: string;
+    toDate: string;
+    halfDay?: boolean;
+    halfDayDate?: string;
 }

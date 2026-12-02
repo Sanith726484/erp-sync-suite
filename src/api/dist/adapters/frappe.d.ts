@@ -1,5 +1,5 @@
 import { ErpAdapter } from './base';
-import { Customer, Product, Order, GpsLog, Visit, ErpConnectionConfig, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults } from '../types';
+import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, ErpConnectionConfig, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult } from '../types';
 export declare class FrappeAdapter implements ErpAdapter {
     private client;
     private config;
@@ -12,17 +12,29 @@ export declare class FrappeAdapter implements ErpAdapter {
         username: string;
     }>;
     getCustomers(): Promise<Customer[]>;
+    getNearbyDealers(lat: number, lng: number, radiusKm?: number): Promise<NearbyDealersResult>;
     getProducts(): Promise<Product[]>;
     getBranches(): Promise<string[]>;
     getStates(): Promise<string[]>;
     getOrders(user?: string): Promise<Order[]>;
     getDocTypeMeta(doctype: string): Promise<any>;
+    private toSalesOrderPayload;
+    private fromSalesOrder;
     createOrder(order: Order): Promise<Order>;
+    updateOrder(id: string, order: Order): Promise<Order>;
+    submitOrder(id: string): Promise<Order>;
+    searchLink(doctype: string, txt: string, filters?: Record<string, unknown>): Promise<LinkOption[]>;
+    private getDefaultCompany;
+    getSalesOrderDefaults(customer: string, transactionDate: string): Promise<SalesOrderDefaults>;
+    getSalesOrderItemDetails(query: SalesOrderItemQuery): Promise<SalesOrderItemDetails>;
+    getCustomerCreditStatus(customer: string, orderAmount: number, company?: string): Promise<CustomerCreditStatus | null>;
     saveGpsLocation(lat: number, lng: number, user: string): Promise<{
         status: string;
         reason?: string;
     }>;
     getGpsLocationLogs(user: string, dateISO: string): Promise<GpsLog[]>;
+    private toErrorMessage;
+    private getApprovalDetails;
     private resolveEmployee;
     checkInAttendance(lat: number, lng: number, user: string): Promise<AttendanceLog>;
     checkOutAttendance(lat: number, lng: number, user: string): Promise<AttendanceLog>;
@@ -32,6 +44,16 @@ export declare class FrappeAdapter implements ErpAdapter {
     getExpenseClaimDefaults(user: string, postingDate: string): Promise<ExpenseClaimDefaults>;
     createExpenseClaim(claim: Omit<ExpenseClaim, 'id' | 'approvalStatus' | 'totalClaimedAmount'>, user: string): Promise<ExpenseClaim>;
     getEmployeeAdvances(user: string): Promise<EmployeeAdvance[]>;
+    getLeaveBalances(_user: string): Promise<LeaveBalance[]>;
+    getLeaveApplications(user: string): Promise<LeaveApplication[]>;
+    private mapLeaveApplication;
+    getHolidays(user: string): Promise<Holiday[]>;
+    getLeaveApplicationDefaults(user: string, date: string): Promise<LeaveApplicationDefaults>;
+    getLeaveDays(user: string, query: LeaveDaysQuery): Promise<{
+        totalLeaveDays: number;
+        leaveBalance: number;
+    }>;
+    createLeaveApplication(application: Omit<LeaveApplication, 'id' | 'status'>, user: string): Promise<LeaveApplication>;
     checkInVisit(visit: Omit<Visit, 'status' | 'id'>): Promise<Visit>;
     checkOutVisit(visitId: string, description: string, lat?: number, lng?: number): Promise<Visit>;
     getActiveVisit(username: string): Promise<Visit | null>;

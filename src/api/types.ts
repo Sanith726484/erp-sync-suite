@@ -25,6 +25,30 @@ export interface Customer {
   longitude?: number;
 }
 
+// A Territory with a Zone circle (dhanacrop_erp Territory.zone_center + zone_radius_km).
+export interface SalesZone {
+  name: string;
+  territoryName: string;
+  latitude: number;
+  longitude: number;
+  radiusKm: number;
+}
+
+export interface NearbyDealer extends Customer {
+  territory: string;
+  latitude: number;
+  longitude: number;
+  distanceKm: number;
+}
+
+// Dealers inside the salesperson's own Zones that are also within radiusKm of where they stand.
+export interface NearbyDealersResult {
+  salesPerson: string | null;
+  radiusKm: number;
+  zones: SalesZone[];
+  dealers: NearbyDealer[];
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -38,14 +62,29 @@ export interface OrderItem {
   qty: number;
   rate: number;
   amount: number;
+  uom?: string;
+  conversionFactor?: number;
+  priceListRate?: number;
+  discountPercentage?: number;
+  deliveryDate?: string;
 }
+
+export type SalesOrderType = 'Sales' | 'Maintenance' | 'Shopping Cart';
 
 export interface Order {
   id?: string;
   customer: string;
   customerName?: string;
+  company?: string;
+  orderType?: SalesOrderType;
   transactionDate: string;
   deliveryDate?: string;
+  poNo?: string;
+  sellingPriceList?: string;
+  terms?: string;
+  totalQty?: number;
+  netTotal?: number;
+  roundedTotal?: number;
   branch?: string;
   state?: string;
   loanApproved?: string;
@@ -58,6 +97,65 @@ export interface Order {
   currency?: string;
   baseCurrency?: string;
   baseGrandTotal?: number;
+}
+
+// A row from a Frappe Link-field search (frappe.desk.search.search_link).
+export interface LinkOption {
+  value: string;
+  label?: string;
+  description?: string;
+}
+
+// What ERPNext fills in on a new Sales Order once the customer is chosen
+// (erpnext.accounts.party.get_party_details).
+export interface SalesOrderDefaults {
+  company: string;
+  currency: string;
+  customerName?: string;
+  territory?: string;
+  sellingPriceList?: string;
+  priceListCurrency?: string;
+}
+
+export interface SalesOrderItemQuery {
+  itemCode: string;
+  customer: string;
+  company: string;
+  sellingPriceList: string;
+  currency: string;
+  qty: number;
+  transactionDate: string;
+  orderType?: SalesOrderType;
+}
+
+// Item row values ERPNext fills in when an item is picked (erpnext.stock.get_item_details).
+export interface SalesOrderItemDetails {
+  itemCode: string;
+  itemName: string;
+  description?: string;
+  uom: string;
+  stockUom?: string;
+  conversionFactor: number;
+  priceListRate: number;
+  discountPercentage: number;
+  rate: number;
+}
+
+// Customer's Credit Limit / Overdue Limit position for a new Sales Order (dhanacrop_erp
+// get_sales_order_credit_status). Amounts are in company currency.
+export interface CustomerCreditStatus {
+  company?: string;
+  currency: string;
+  creditLimit: number;
+  outstanding: number;
+  orderAmount: number;
+  projectedOutstanding: number;
+  creditExceeded: boolean;
+  canOverrideCredit: boolean;
+  overdueLimit: number;
+  overdueAmount: number;
+  overdueExceeded: boolean;
+  canOverrideOverdue: boolean;
 }
 
 export interface GpsLog {
@@ -136,7 +234,7 @@ export interface ExpenseClaim {
   payableAccount?: string;
 }
 
-export interface ExpenseApprover {
+export interface Approver {
   id: string;
   fullName?: string;
 }
@@ -150,7 +248,7 @@ export interface ExpenseClaimDefaults {
   companyCurrency?: string;
   exchangeRate: number;
   expenseApprover?: string;
-  approvers: ExpenseApprover[];
+  approvers: Approver[];
   approverMandatory: boolean;
   costCenter?: string;
   payableAccount?: string;
@@ -166,4 +264,51 @@ export interface EmployeeAdvance {
   returnAmount: number;
   balanceAmount: number;
   status?: string;
+}
+
+export interface LeaveBalance {
+  leaveType: string;
+  allocatedLeaves: number;
+  balanceLeaves: number;
+}
+
+export interface LeaveApplication {
+  id?: string;
+  employee?: string;
+  leaveType: string;
+  fromDate: string;
+  toDate: string;
+  halfDay?: boolean;
+  halfDayDate?: string;
+  totalLeaveDays?: number;
+  leaveBalance?: number;
+  description?: string;
+  leaveApprover?: string;
+  postingDate?: string;
+  status?: 'Open' | 'Approved' | 'Rejected' | 'Cancelled';
+  docstatus?: 0 | 1 | 2;
+}
+
+export interface Holiday {
+  date: string;
+  description: string;
+}
+
+// Values the HRMS PWA pre-fills before showing a new Leave Application form.
+export interface LeaveApplicationDefaults {
+  employee: string;
+  employeeName?: string;
+  company?: string;
+  leaveTypes: string[];
+  leaveApprover?: string;
+  approvers: Approver[];
+  approverMandatory: boolean;
+}
+
+export interface LeaveDaysQuery {
+  leaveType: string;
+  fromDate: string;
+  toDate: string;
+  halfDay?: boolean;
+  halfDayDate?: string;
 }

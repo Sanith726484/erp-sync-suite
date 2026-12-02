@@ -3,6 +3,7 @@ import { StyleSheet, Text, View, ScrollView, TouchableOpacity, ActivityIndicator
 import { Ionicons } from '@expo/vector-icons';
 import { ErpClientManager, ExpenseClaim, EmployeeAdvance } from '../../api';
 import { ExpenseClaimForm } from '../components/ExpenseClaimForm';
+import { formatDisplayDate } from '../utils/dates';
 
 interface ExpensesScreenProps {
   currentUser: string;
@@ -10,12 +11,6 @@ interface ExpensesScreenProps {
 }
 
 const RECENT_LIMIT = 5;
-
-const formatDisplayDate = (iso: string): string => {
-  const parsed = new Date(`${iso}T00:00:00`);
-  if (isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-};
 
 const STATUS_COLORS: Record<ExpenseClaim['approvalStatus'], string> = {
   Draft: '#f59e0b',

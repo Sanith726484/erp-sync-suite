@@ -1,5 +1,5 @@
 import { ErpAdapter } from './base';
-import { Customer, Product, Order, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults } from '../types';
+import { Customer, Product, Order, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult, SalesZone } from '../types';
 
 export class MockAdapter implements ErpAdapter {
   private getStorageItem<T>(key: string, defaultValue: T): T {
@@ -76,6 +76,33 @@ export class MockAdapter implements ErpAdapter {
     return customers;
   }
 
+  async getNearbyDealers(lat: number, lng: number, radiusKm: number = 5): Promise<NearbyDealersResult> {
+    // Mirrors dhanacrop_erp get_nearby_dealers: in one of my Zones, inside its circle, within radiusKm of me.
+    const zones: SalesZone[] = [
+      { name: 'Hyderabad Central', territoryName: 'Hyderabad Central', latitude: 17.385, longitude: 78.4867, radiusKm: 10 },
+    ];
+    const dealers = [
+      { id: 'CUST-001', name: 'John Doe Enterprise', territory: 'Hyderabad Central', latitude: 17.403, longitude: 78.4867 },
+      { id: 'CUST-002', name: 'Apex Builders', territory: 'Hyderabad Central', latitude: 17.367, longitude: 78.505 },
+      { id: 'CUST-003', name: 'Greenwood Resort', territory: 'Hyderabad Central', latitude: 17.484, longitude: 78.4867 }, // outside the 10 km circle
+      { id: 'CUST-004', name: 'Metro Hospitals', territory: 'Secunderabad', latitude: 17.394, longitude: 78.4867 }, // not my Zone
+    ];
+    const zoneByName = new Map(zones.map(z => [z.name, z]));
+    return {
+      salesPerson: 'Mock Sales Person',
+      radiusKm,
+      zones,
+      dealers: dealers
+        .filter(d => {
+          const zone = zoneByName.get(d.territory);
+          return zone && this.calculateDistance(d.latitude, d.longitude, zone.latitude, zone.longitude) <= zone.radiusKm;
+        })
+        .map(d => ({ ...d, distanceKm: this.calculateDistance(lat, lng, d.latitude, d.longitude) }))
+        .filter(d => d.distanceKm <= radiusKm)
+        .sort((a, b) => a.distanceKm - b.distanceKm),
+    };
+  }
+
   async getProducts(): Promise<Product[]> {
     const defaultProducts: Product[] = [
       { id: 'ITEM-SOLAR-500W', name: 'Erpnext Mono Perc Solar Panel 500W', rate: 150.00, description: 'High-efficiency monocrystalline PV panel' },
@@ -85,6 +112,53 @@ export class MockAdapter implements ErpAdapter {
       { id: 'ITEM-STRUCTURE-GI', name: 'Galvanized Mounting Structure 4-Panel', rate: 80.00, description: 'HDG structure for rooftop mounting' },
     ];
     return defaultProducts;
+  }
+
+  async searchLink(doctype: string, txt: string): Promise<LinkOption[]> {
+    const q = txt.trim().toLowerCase();
+    const match = (...fields: (string | undefined)[]) => !q || fields.some(f => (f || '').toLowerCase().includes(q));
+    if (doctype === 'Customer') {
+      return (await this.getCustomers())
+        .filter(c => match(c.id, c.name))
+        .map(c => ({ value: c.id, label: c.name !== c.id ? c.name : undefined, description: c.mobile }));
+    }
+    if (doctype === 'Item') {
+      return (await this.getProducts())
+        .filter(p => match(p.id, p.name, p.description))
+        .map(p => ({ value: p.id, label: p.name, description: p.description }));
+    }
+    if (doctype === 'Price List') {
+      return ['Standard Selling', 'Wholesale'].filter(n => match(n)).map(n => ({ value: n, description: 'INR' }));
+    }
+    return [];
+  }
+
+  async getSalesOrderDefaults(customer: string): Promise<SalesOrderDefaults> {
+    const match = (await this.getCustomers()).find(c => c.id === customer);
+    return {
+      company: 'Mock Company',
+      currency: 'INR',
+      customerName: match?.name || customer,
+      territory: 'All Territories',
+      sellingPriceList: 'Standard Selling',
+      priceListCurrency: 'INR',
+    };
+  }
+
+  async getSalesOrderItemDetails(query: SalesOrderItemQuery): Promise<SalesOrderItemDetails> {
+    const product = (await this.getProducts()).find(p => p.id === query.itemCode);
+    const priceListRate = (product?.rate || 0) * (query.sellingPriceList === 'Wholesale' ? 0.9 : 1);
+    return {
+      itemCode: query.itemCode,
+      itemName: product?.name || query.itemCode,
+      description: product?.description,
+      uom: 'Nos',
+      stockUom: 'Nos',
+      conversionFactor: 1,
+      priceListRate,
+      discountPercentage: 0,
+      rate: priceListRate,
+    };
   }
 
   async getOrders(user?: string): Promise<Order[]> {
@@ -102,6 +176,7 @@ export class MockAdapter implements ErpAdapter {
       ...order,
       id: `SO-MOCK-${Math.floor(10000 + Math.random() * 90000)}`,
       status: 'Draft',
+      docstatus: 0,
       currency,
       baseCurrency: 'INR',
       baseGrandTotal,
@@ -109,6 +184,25 @@ export class MockAdapter implements ErpAdapter {
     orders.unshift(newOrder);
     this.setStorageItem('mock_orders', orders);
     return newOrder;
+  }
+
+  async updateOrder(id: string, order: Order): Promise<Order> {
+    const orders = this.getStorageItem<Order[]>('mock_orders', []);
+    const idx = orders.findIndex(o => o.id === id);
+    if (idx < 0) throw new Error(`Sales Order ${id} not found`);
+    if (orders[idx].docstatus === 1) throw new Error('Cannot edit a submitted Sales Order');
+    orders[idx] = { ...orders[idx], ...order, id, status: 'Draft', docstatus: 0 };
+    this.setStorageItem('mock_orders', orders);
+    return orders[idx];
+  }
+
+  async submitOrder(id: string): Promise<Order> {
+    const orders = this.getStorageItem<Order[]>('mock_orders', []);
+    const idx = orders.findIndex(o => o.id === id);
+    if (idx < 0) throw new Error(`Sales Order ${id} not found`);
+    orders[idx] = { ...orders[idx], status: 'To Deliver and Bill', docstatus: 1 };
+    this.setStorageItem('mock_orders', orders);
+    return orders[idx];
   }
 
   async saveGpsLocation(lat: number, lng: number, user: string): Promise<{ status: string; reason?: string }> {
@@ -224,6 +318,67 @@ export class MockAdapter implements ErpAdapter {
 
   async getExpenseClaimTypes(): Promise<string[]> {
     return ['Calls', 'Food', 'Medical', 'Others', 'Travel'];
+  }
+
+  async getLeaveBalances(_user: string): Promise<LeaveBalance[]> {
+    return [
+      { leaveType: 'Casual Leave', allocatedLeaves: 12, balanceLeaves: 9 },
+      { leaveType: 'Sick Leave', allocatedLeaves: 6, balanceLeaves: 6 },
+    ];
+  }
+
+  async getLeaveApplications(user: string): Promise<LeaveApplication[]> {
+    const applications = this.getStorageItem<LeaveApplication[]>('mock_leave_applications', []);
+    return applications
+      .filter(a => a.employee === (user || this.currentUsername))
+      .sort((a, b) => (b.postingDate || '').localeCompare(a.postingDate || ''));
+  }
+
+  async getHolidays(_user: string): Promise<Holiday[]> {
+    const year = new Date().getFullYear();
+    return [
+      { date: `${year}-01-26`, description: 'Republic Day' },
+      { date: `${year}-08-15`, description: 'Independence Day' },
+      { date: `${year}-10-02`, description: 'Gandhi Jayanti' },
+      { date: `${year}-12-25`, description: 'Christmas' },
+    ];
+  }
+
+  async getLeaveApplicationDefaults(user: string, _date: string): Promise<LeaveApplicationDefaults> {
+    return {
+      employee: user || this.currentUsername,
+      employeeName: user || this.currentUsername,
+      company: 'Suntek Energy Systems Pvt. Ltd.',
+      leaveTypes: ['Casual Leave', 'Sick Leave', 'Leave Without Pay'],
+      leaveApprover: 'manager@example.com',
+      approvers: [{ id: 'manager@example.com', fullName: 'Mock Manager' }],
+      approverMandatory: false,
+    };
+  }
+
+  async getLeaveDays(_user: string, query: LeaveDaysQuery): Promise<{ totalLeaveDays: number; leaveBalance: number }> {
+    const from = new Date(`${query.fromDate}T00:00:00`).getTime();
+    const to = new Date(`${query.toDate}T00:00:00`).getTime();
+    const days = Math.max(0, Math.round((to - from) / 86400000) + 1);
+    const balance = (await this.getLeaveBalances(_user)).find(b => b.leaveType === query.leaveType);
+    return {
+      totalLeaveDays: query.halfDay ? (days === 1 ? 0.5 : days - 0.5) : days,
+      leaveBalance: balance?.balanceLeaves || 0,
+    };
+  }
+
+  async createLeaveApplication(application: Omit<LeaveApplication, 'id' | 'status'>, user: string): Promise<LeaveApplication> {
+    const applications = this.getStorageItem<LeaveApplication[]>('mock_leave_applications', []);
+    const newApplication: LeaveApplication = {
+      ...application,
+      id: `HR-LAP-MOCK-${Math.floor(10000 + Math.random() * 90000)}`,
+      employee: user || this.currentUsername,
+      status: 'Open',
+      docstatus: 0,
+    };
+    applications.push(newApplication);
+    this.setStorageItem('mock_leave_applications', applications);
+    return newApplication;
   }
 
   async getExpenseClaimDefaults(user: string, _postingDate: string): Promise<ExpenseClaimDefaults> {
