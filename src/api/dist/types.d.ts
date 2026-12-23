@@ -17,6 +17,21 @@ export interface Customer {
     latitude?: number;
     longitude?: number;
 }
+export type NetworkPartyKind = 'Sub Dealer' | 'Farmer';
+export interface NetworkPartyInput {
+    kind: NetworkPartyKind;
+    name: string;
+    mobile: string;
+    email?: string;
+    village?: string;
+    district?: string;
+    state?: string;
+    parentDealer?: string;
+    landAcres?: number;
+    crops?: string;
+    latitude?: number;
+    longitude?: number;
+}
 export interface SalesZone {
     name: string;
     territoryName: string;

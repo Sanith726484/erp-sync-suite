@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { StyleSheet, Text, View, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { ErpClientManager, Order } from '../../api';
+import { ErpClientManager, Order, Visit } from '../../api';
 import { SalesOrderForm } from '../components/SalesOrderForm';
 import { formatDisplayDate } from '../utils/dates';
 
@@ -15,10 +15,17 @@ export const OrderBookingScreen: React.FC<OrderBookingScreenProps> = ({ currentU
   const [orderSearchQuery, setOrderSearchQuery] = useState('');
   const [isCreateModalVisible, setIsCreateModalVisible] = useState(false);
 
+  // The dealer/customer the salesperson is currently checked in at (null when not checked in)
+  const [activeVisit, setActiveVisit] = useState<Visit | null>(null);
+
   const loadOrders = async () => {
     try {
       const client = ErpClientManager.getClient();
-      const list = await client.getOrders(currentUser);
+      const [list, active] = await Promise.all([
+        client.getOrders(currentUser),
+        currentUser ? client.getActiveVisit(currentUser).catch(() => null) : Promise.resolve(null),
+      ]);
+      setActiveVisit(active);
       setOrders(list);
     } catch (err) {
       console.error('Failed to fetch sales orders:', err);
@@ -47,9 +54,10 @@ export const OrderBookingScreen: React.FC<OrderBookingScreenProps> = ({ currentU
     loadOrders();
   };
 
-  const filteredOrders = orders.filter(o => 
-    (o.id || '').toLowerCase().includes(orderSearchQuery.toLowerCase()) ||
-    (o.customerName || o.customer || '').toLowerCase().includes(orderSearchQuery.toLowerCase())
+  const filteredOrders = orders.filter(o =>
+    (!activeVisit || o.customer === activeVisit.customer) &&
+    ((o.id || '').toLowerCase().includes(orderSearchQuery.toLowerCase()) ||
+    (o.customerName || o.customer || '').toLowerCase().includes(orderSearchQuery.toLowerCase()))
   );
 
   const getStatusColor = (status?: string) => {
@@ -73,7 +81,7 @@ export const OrderBookingScreen: React.FC<OrderBookingScreenProps> = ({ currentU
     <View style={styles.screenWrapper}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.headerRow}>
-          <Text style={styles.title}>Sales Orders</Text>
+          <Text style={styles.title}>{activeVisit ? `Orders · ${activeVisit.customer}` : 'Sales Orders'}</Text>
           <TouchableOpacity style={styles.refreshBtn} onPress={handleRefresh}>
             <Ionicons name="refresh-outline" size={20} color="#10b981" />
           </TouchableOpacity>
@@ -137,6 +145,7 @@ export const OrderBookingScreen: React.FC<OrderBookingScreenProps> = ({ currentU
 
       <SalesOrderForm
         visible={isCreateModalVisible}
+        lockedCustomer={activeVisit?.customer}
         onClose={() => setIsCreateModalVisible(false)}
         onSaved={handleOrderSaved}
         onSubmitted={handleOrderSubmitted}

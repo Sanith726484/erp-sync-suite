@@ -6,9 +6,12 @@ import { ErpClientManager, GpsLog, Visit, CompanyBranding, UserProfile, Attendan
 import { LoginScreen } from './screens/LoginScreen';
 import { TrackingScreen } from './screens/TrackingScreen';
 import { OrderBookingScreen } from './screens/OrderBookingScreen';
+import { NetworkScreen } from './screens/NetworkScreen';
 import { ExpensesScreen } from './screens/ExpensesScreen';
 import { LeavesScreen } from './screens/LeavesScreen';
 import { MobileMap } from './components/MobileMap';
+import './utils/webAlert';
+import { loadSession, clearSession } from './utils/sessionStore';
 import { LocationTracker } from './services/LocationTracker';
 import { distanceKm, LatLng } from './utils/geo';
 
@@ -68,9 +71,10 @@ const getUserInitials = (displayName: string): string => {
 function MainApp() {
   const insets = useSafeAreaInsets();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [restoring, setRestoring] = useState(Platform.OS !== 'web');
   const [username, setUsername] = useState('');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [activeTab, setActiveTab] = useState<'tracking' | 'booking' | 'map' | 'leaves' | 'expenses'>('tracking');
+  const [activeTab, setActiveTab] = useState<'tracking' | 'booking' | 'map' | 'leaves' | 'expenses' | 'network'>('tracking');
   const [logs, setLogs] = useState<GpsLog[]>([]);
   const [visits, setVisits] = useState<Visit[]>([]);
   const [loadingMap, setLoadingMap] = useState(false);
@@ -143,6 +147,26 @@ function MainApp() {
     }
   };
 
+  // Restore the saved login on app start so the user isn't asked to sign in every launch.
+  useEffect(() => {
+    if (!restoring) return;
+    (async () => {
+      try {
+        const saved = await loadSession();
+        if (saved) {
+          ErpClientManager.setConfig({ host: saved.host, mode: 'frappe' });
+          const session = await ErpClientManager.getClient().login(saved.username, saved.password);
+          setUsername(session.username);
+          setIsLoggedIn(true);
+        }
+      } catch (err) {
+        console.warn('Session restore failed:', err);
+      } finally {
+        setRestoring(false);
+      }
+    })();
+  }, []);
+
   useEffect(() => {
     if (isLoggedIn) {
       void loadUserDataAndBranding();
@@ -214,6 +238,7 @@ function MainApp() {
   const handleLogout = () => {
     setIsSidebarOpen(false);
     LocationTracker.stopTracking();
+    void clearSession();
     ErpClientManager.clearConfig();
     setIsLoggedIn(false);
     setUsername('');
@@ -316,6 +341,14 @@ function MainApp() {
   const topInset = Math.max(insets.top, 12);
   const bottomInset = Math.max(insets.bottom, 28);
 
+  if (restoring) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#0a0e17', alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" color="#10b981" />
+      </View>
+    );
+  }
+
   if (!isLoggedIn) {
     return (
       <View style={[styles.container, { paddingTop: topInset }]}>
@@ -350,6 +383,7 @@ function MainApp() {
           {activeTab === 'map' && 'Route Map'}
           {activeTab === 'leaves' && 'Leaves & Holidays'}
           {activeTab === 'expenses' && 'Expense Claims'}
+          {activeTab === 'network' && 'Dealer Network'}
         </Text>
 
         <View style={{ width: 32 }} />
@@ -366,7 +400,9 @@ function MainApp() {
             <Text style={styles.attendanceStatusText}>
               {attendanceStatus === 'checked-in'
                 ? `Checked In${attendanceTime ? ' at ' + formatAttendanceTime(attendanceTime) : ''}`
-                : 'Not Checked In Yet'}
+                : attendanceTime
+                  ? `Checked Out at ${formatAttendanceTime(attendanceTime)}`
+                  : 'Not Checked In Yet'}
             </Text>
           </View>
         </View>
@@ -414,6 +450,7 @@ function MainApp() {
       <View style={styles.content}>
         {activeTab === 'tracking' && <TrackingScreen currentUser={username} />}
         {activeTab === 'booking' && <OrderBookingScreen currentUser={username} />}
+        {activeTab === 'network' && <NetworkScreen />}
         {activeTab === 'leaves' && <LeavesScreen currentUser={username} />}
         {activeTab === 'expenses' && <ExpensesScreen currentUser={username} currency={branding?.defaultCurrency} />}
         {activeTab === 'map' && (() => {
@@ -772,6 +809,18 @@ function MainApp() {
             color={activeTab === 'expenses' ? '#10b981' : '#65778a'}
           />
           <Text style={[styles.tabText, activeTab === 'expenses' && styles.tabTextActive]}>Expenses</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'network' && styles.tabItemActive]}
+          onPress={() => setActiveTab('network')}
+        >
+          <Ionicons
+            name={activeTab === 'network' ? 'people' : 'people-outline'}
+            size={22}
+            color={activeTab === 'network' ? '#10b981' : '#65778a'}
+          />
+          <Text style={[styles.tabText, activeTab === 'network' && styles.tabTextActive]}>Network</Text>
         </TouchableOpacity>
       </View>
     </View>

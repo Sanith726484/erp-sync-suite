@@ -56,6 +56,12 @@ export class MockAdapter {
             email: user.includes('@') ? user : `${user.toLowerCase()}@erpnext.com`,
         };
     }
+    async createNetworkParty(input) {
+        const customers = await this.getCustomers();
+        const created = { id: `CUST-${String(customers.length + 1).padStart(3, '0')}`, name: input.name, mobile: input.mobile, email: input.email };
+        this.setStorageItem('mock_customers', [...customers, created]);
+        return created;
+    }
     async getCustomers() {
         const defaultCustomers = [
             { id: 'CUST-001', name: 'John Doe Enterprise', mobile: '9876543210', email: 'john@doe.com' },

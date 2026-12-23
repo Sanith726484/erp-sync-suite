@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { ErpClientManager } from '../../api';
 
@@ -12,9 +13,9 @@ export class LocationTracker {
         return false;
       }
       
-      // Attempt background permissions if supported in execution context
-      const { status: bgStatus } = await Location.requestBackgroundPermissionsAsync().catch(() => ({ status: 'denied' }));
-      return bgStatus === 'granted' || fgStatus === 'granted';
+      // Foreground permission is all check-in and the periodic JS tracker need. Requesting background
+      // permission sends Android users to a system Settings screen and blocks check-in until they return.
+      return true;
     } catch (err) {
       console.error('[LocationTracker] Permission request error:', err);
       return false;
@@ -61,6 +62,11 @@ export class LocationTracker {
       return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
     } catch (err) {
       console.error('[LocationTracker] Failed to get current position:', err);
+      // No fresh fix (indoors, emulator, slow GPS): fall back to the last known position.
+      try {
+        const last = await Location.getLastKnownPositionAsync();
+        if (last) return { latitude: last.coords.latitude, longitude: last.coords.longitude };
+      } catch {}
       return null;
     }
   }

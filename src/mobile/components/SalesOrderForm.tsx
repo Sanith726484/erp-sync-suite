@@ -25,6 +25,8 @@ import { todayISO, shiftISO, formatDisplayDate } from '../utils/dates';
 
 interface SalesOrderFormProps {
   visible: boolean;
+  // When checked in at a dealer, orders can only be created for that dealer.
+  lockedCustomer?: string;
   onClose: () => void;
   // Draft created or updated: the form stays open so it can be submitted.
   onSaved: (order: Order) => void;
@@ -55,7 +57,7 @@ const toNum = (s: string) => {
   return isNaN(n) ? 0 : n;
 };
 
-export const SalesOrderForm: React.FC<SalesOrderFormProps> = ({ visible, onClose, onSaved, onSubmitted }) => {
+export const SalesOrderForm: React.FC<SalesOrderFormProps> = ({ visible, lockedCustomer, onClose, onSaved, onSubmitted }) => {
   const [tab, setTab] = useState<'details' | 'terms'>('details');
 
   // Header
@@ -130,6 +132,14 @@ export const SalesOrderForm: React.FC<SalesOrderFormProps> = ({ visible, onClose
     setSavedOrder(null);
     setSavedSnapshot(null);
   }, [visible]);
+
+  // Checked in at a dealer: preselect that dealer
+  useEffect(() => {
+    if (visible && lockedCustomer && customer !== lockedCustomer) {
+      void handleCustomerChange(lockedCustomer);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, lockedCustomer]);
 
   // Re-check the customer's credit position when the customer or total changes (debounced like the desk form).
   useEffect(() => {
@@ -452,15 +462,19 @@ export const SalesOrderForm: React.FC<SalesOrderFormProps> = ({ visible, onClose
         <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
           {tab === 'details' ? (
             <>
-              <LinkField
-                label="Customer"
-                required
-                doctype="Customer"
-                value={customer}
-                displayValue={customerName}
-                placeholder="Select customer"
-                onChange={(value, option) => void handleCustomerChange(value, option?.label)}
-              />
+              {lockedCustomer ? (
+                <ReadOnlyField label="Customer (checked in)" value={customerName || lockedCustomer} />
+              ) : (
+                <LinkField
+                  label="Customer"
+                  required
+                  doctype="Customer"
+                  value={customer}
+                  displayValue={customerName}
+                  placeholder="Select customer"
+                  onChange={(value, option) => void handleCustomerChange(value, option?.label)}
+                />
+              )}
               {loadingParty && <Text style={styles.hintText}>Fetching customer details…</Text>}
 
               <DateStepper label="Date" required value={transactionDate} onChange={handleTransactionDateChange} />

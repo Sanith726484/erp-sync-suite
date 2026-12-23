@@ -1,4 +1,4 @@
-import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult } from '../types';
+import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult, NetworkPartyInput } from '../types';
 
 export interface ErpAdapter {
   testConnection(): Promise<boolean>;
@@ -8,6 +8,8 @@ export interface ErpAdapter {
   
   getCustomers(): Promise<Customer[]>;
   getProducts(): Promise<Product[]>;
+  // Registers a sub-dealer or farmer (a Customer in that Customer Group).
+  createNetworkParty?(input: NetworkPartyInput): Promise<Customer>;
   // Server applies the Zone rule: only dealers in the caller's Zones, inside the Zone circle, within radiusKm.
   getNearbyDealers?(lat: number, lng: number, radiusKm?: number): Promise<NearbyDealersResult>;
   

@@ -95,6 +95,13 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
     setIsItemSheetOpen(true);
   };
 
+  // Keep only digits and a single decimal point
+  const sanitizeAmount = (text: string): string => {
+    const cleaned = text.replace(/[^0-9.]/g, '');
+    const i = cleaned.indexOf('.');
+    return i === -1 ? cleaned : cleaned.slice(0, i + 1) + cleaned.slice(i + 1).replace(/\./g, '');
+  };
+
   const parsedItemAmount = parseFloat(itemDraft.amount);
   const parsedSanctioned = itemDraft.sanctionedAmount === '' ? parsedItemAmount : parseFloat(itemDraft.sanctionedAmount);
   const isItemValid = !!itemDraft.expenseType && parsedItemAmount > 0 && parsedSanctioned >= 0;
@@ -309,11 +316,14 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
                   style={fieldStyles.textInput}
                   value={itemDraft.amount}
                   // Sanctioned amount follows the claimed amount until edited, as in the HRMS form
-                  onChangeText={text => setItemDraft(prev => ({
-                    ...prev,
-                    amount: text,
-                    sanctionedAmount: prev.sanctionedAmount === prev.amount ? text : prev.sanctionedAmount,
-                  }))}
+                  onChangeText={raw => setItemDraft(prev => {
+                    const text = sanitizeAmount(raw);
+                    return {
+                      ...prev,
+                      amount: text,
+                      sanctionedAmount: prev.sanctionedAmount === prev.amount ? text : prev.sanctionedAmount,
+                    };
+                  })}
                   placeholder="0.00"
                   placeholderTextColor="#475569"
                   keyboardType="decimal-pad"
@@ -323,7 +333,7 @@ export const ExpenseClaimForm: React.FC<ExpenseClaimFormProps> = ({ visible, cur
                 <TextInput
                   style={fieldStyles.textInput}
                   value={itemDraft.sanctionedAmount}
-                  onChangeText={text => setItemDraft(prev => ({ ...prev, sanctionedAmount: text }))}
+                  onChangeText={text => setItemDraft(prev => ({ ...prev, sanctionedAmount: sanitizeAmount(text) }))}
                   placeholder="0.00"
                   placeholderTextColor="#475569"
                   keyboardType="decimal-pad"

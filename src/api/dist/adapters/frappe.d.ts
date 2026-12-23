@@ -1,5 +1,5 @@
 import { ErpAdapter } from './base';
-import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, ErpConnectionConfig, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult } from '../types';
+import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, ErpConnectionConfig, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult, NetworkPartyInput } from '../types';
 export declare class FrappeAdapter implements ErpAdapter {
     private client;
     private config;
@@ -12,6 +12,7 @@ export declare class FrappeAdapter implements ErpAdapter {
         username: string;
     }>;
     getCustomers(): Promise<Customer[]>;
+    createNetworkParty(input: NetworkPartyInput): Promise<Customer>;
     getNearbyDealers(lat: number, lng: number, radiusKm?: number): Promise<NearbyDealersResult>;
     getProducts(): Promise<Product[]>;
     getBranches(): Promise<string[]>;

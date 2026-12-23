@@ -1,6 +1,6 @@
 import axios, { AxiosInstance } from 'axios';
 import { ErpAdapter } from './base';
-import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, ErpConnectionConfig, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, Approver, NearbyDealersResult } from '../types';
+import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, ErpConnectionConfig, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, Approver, NearbyDealersResult, NetworkPartyInput } from '../types';
 
 export class FrappeAdapter implements ErpAdapter {
   private client: AxiosInstance;
@@ -228,6 +228,33 @@ export class FrappeAdapter implements ErpAdapter {
     } catch (err: any) {
       console.error('Error fetching customers:', err);
       return [];
+    }
+  }
+
+  async createNetworkParty(input: NetworkPartyInput): Promise<Customer> {
+    try {
+      const remarks = [
+        input.parentDealer ? `Dealer: ${input.parentDealer}` : '',
+        input.village ? `Village: ${input.village}` : '',
+        input.district ? `District: ${input.district}` : '',
+        input.state ? `State: ${input.state}` : '',
+        input.landAcres ? `Land: ${input.landAcres} acres` : '',
+        input.crops ? `Crops: ${input.crops}` : '',
+      ].filter(Boolean).join('\n');
+      const res = await this.client.post('api/resource/Customer', {
+        customer_name: input.name.trim(),
+        customer_type: input.kind === 'Farmer' ? 'Individual' : 'Company',
+        customer_group: input.kind,
+        mobile_no: input.mobile.trim(),
+        email_id: input.email?.trim() || undefined,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        customer_details: remarks || undefined,
+      });
+      const d = res.data.data;
+      return { id: d.name, name: d.customer_name || d.name, mobile: d.mobile_no || undefined, email: d.email_id || undefined };
+    } catch (err: any) {
+      throw new Error(this.toErrorMessage(err, `Failed to register ${input.kind.toLowerCase()}`));
     }
   }
 

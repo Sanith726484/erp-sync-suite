@@ -1,4 +1,4 @@
-import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult } from '../types';
+import { Customer, Product, Order, CustomerCreditStatus, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult, NetworkPartyInput } from '../types';
 export interface ErpAdapter {
     testConnection(): Promise<boolean>;
     login(username: string, password?: string): Promise<{
@@ -9,6 +9,7 @@ export interface ErpAdapter {
     getUserProfile(username: string): Promise<UserProfile>;
     getCustomers(): Promise<Customer[]>;
     getProducts(): Promise<Product[]>;
+    createNetworkParty?(input: NetworkPartyInput): Promise<Customer>;
     getNearbyDealers?(lat: number, lng: number, radiusKm?: number): Promise<NearbyDealersResult>;
     getOrders(user?: string): Promise<Order[]>;
     createOrder(order: Order): Promise<Order>;

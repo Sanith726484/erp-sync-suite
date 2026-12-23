@@ -25,6 +25,26 @@ export interface Customer {
   longitude?: number;
 }
 
+// Sub-dealers and farmers are stored as Customers, told apart by Customer Group.
+export type NetworkPartyKind = 'Sub Dealer' | 'Farmer';
+
+export interface NetworkPartyInput {
+  kind: NetworkPartyKind;
+  name: string;
+  mobile: string;
+  email?: string;
+  village?: string;
+  district?: string;
+  state?: string;
+  // Dealer (Customer id) a sub-dealer reports to, or the dealer that serves a farmer.
+  parentDealer?: string;
+  // Farmers only
+  landAcres?: number;
+  crops?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
 // A Territory with a Zone circle (dhanacrop_erp Territory.zone_center + zone_radius_km).
 export interface SalesZone {
   name: string;

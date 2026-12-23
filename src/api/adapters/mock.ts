@@ -1,5 +1,5 @@
 import { ErpAdapter } from './base';
-import { Customer, Product, Order, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult, SalesZone } from '../types';
+import { Customer, Product, Order, LinkOption, SalesOrderDefaults, SalesOrderItemQuery, SalesOrderItemDetails, GpsLog, Visit, CompanyBranding, UserProfile, AttendanceLog, ExpenseClaim, EmployeeAdvance, ExpenseClaimDefaults, LeaveBalance, LeaveApplication, Holiday, LeaveApplicationDefaults, LeaveDaysQuery, NearbyDealersResult, SalesZone, NetworkPartyInput } from '../types';
 
 export class MockAdapter implements ErpAdapter {
   private getStorageItem<T>(key: string, defaultValue: T): T {
@@ -61,6 +61,13 @@ export class MockAdapter implements ErpAdapter {
       fullName: fullName || 'Mock Sales User',
       email: user.includes('@') ? user : `${user.toLowerCase()}@erpnext.com`,
     };
+  }
+
+  async createNetworkParty(input: NetworkPartyInput): Promise<Customer> {
+    const customers = await this.getCustomers();
+    const created: Customer = { id: `CUST-${String(customers.length + 1).padStart(3, '0')}`, name: input.name, mobile: input.mobile, email: input.email };
+    this.setStorageItem('mock_customers', [...customers, created]);
+    return created;
   }
 
   async getCustomers(): Promise<Customer[]> {
