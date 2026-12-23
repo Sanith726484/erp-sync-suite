@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { ErpClientManager } from '../../api';
 
@@ -12,9 +13,9 @@ export class LocationTracker {
         return false;
       }
       
-      // Attempt background permissions if supported in execution context
-      const { status: bgStatus } = await Location.requestBackgroundPermissionsAsync().catch(() => ({ status: 'denied' }));
-      return bgStatus === 'granted' || fgStatus === 'granted';
+      // Foreground permission is all check-in and the periodic JS tracker need. Requesting background
+      // permission sends Android users to a system Settings screen and blocks check-in until they return.
+      return true;
     } catch (err) {
       console.error('[LocationTracker] Permission request error:', err);
       return false;
@@ -61,8 +62,47 @@ export class LocationTracker {
       return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
     } catch (err) {
       console.error('[LocationTracker] Failed to get current position:', err);
+      // No fresh fix (indoors, emulator, slow GPS): fall back to the last known position.
+      try {
+        const last = await Location.getLastKnownPositionAsync();
+        if (last) return { latitude: last.coords.latitude, longitude: last.coords.longitude };
+      } catch {}
       return null;
     }
+  }
+
+  /**
+   * Live position updates while the caller is interested (e.g. the Map tab is open).
+   * Foreground permission only. Returns an unsubscribe function that is safe to call
+   * before the watch has actually started.
+   */
+  public static watchPosition(
+    onPosition: (pos: { latitude: number; longitude: number }) => void,
+    distanceIntervalMeters: number = 25
+  ): () => void {
+    let subscription: Location.LocationSubscription | null = null;
+    let stopped = false;
+
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted' || stopped) return;
+        const sub = await Location.watchPositionAsync(
+          { accuracy: Location.Accuracy.Balanced, distanceInterval: distanceIntervalMeters, timeInterval: 10000 },
+          loc => onPosition({ latitude: loc.coords.latitude, longitude: loc.coords.longitude })
+        );
+        if (stopped) sub.remove();
+        else subscription = sub;
+      } catch (err) {
+        console.error('[LocationTracker] watchPosition failed:', err);
+      }
+    })();
+
+    return () => {
+      stopped = true;
+      subscription?.remove();
+      subscription = null;
+    };
   }
 
   public static async trackNow(): Promise<{ latitude: number; longitude: number } | null> {

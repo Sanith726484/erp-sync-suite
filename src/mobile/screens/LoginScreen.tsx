@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { StyleSheet, Text, View, TextInput, TouchableOpacity, ActivityIndicator, Alert, ScrollView } from 'react-native';
+import { saveSession } from '../utils/sessionStore';
 import { ErpClientManager, ErpConnectionConfig, DEFAULT_ERP_HOST } from '../../api';
 
 interface LoginScreenProps {
@@ -45,6 +46,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       const client = ErpClientManager.getClient();
       
       const session = await client.login(username, password);
+      await saveSession({ host, username, password });
       onLoginSuccess(session.username);
     } catch (err: any) {
       Alert.alert('Connection Failure', err.message || 'Unable to authenticate with ERPNext site.');
